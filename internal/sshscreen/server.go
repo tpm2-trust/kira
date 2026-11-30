@@ -157,6 +157,7 @@ func Start(o Options, console io.Writer, log func(string)) (*Server, error) {
 		Done: make(chan struct{}), Releases: make(chan struct{}, 1), Changed: make(chan struct{}, 1)}
 	child, err := server.Start(server.Options{
 		UIDs:           o.Assh.ChildUIDs,
+		Limits:         o.Assh.Limits,
 		Listener:       tcp.(*net.TCPListener),
 		HostKey:        hk.Signer,
 		AuthorizedKeys: authorized,

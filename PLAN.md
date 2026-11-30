@@ -53,6 +53,12 @@ tpm2-verifier:
       but `sshscreen` and `phonegate`, which fail on `dev` too here (cgo: AllThreadsSyscall's
       ENOTSUP) and pass with `CGO_ENABLED=0`; core, the vault's tests.
 
+aSSH (its own plan; tpm2-trust/assh#10):
+
+- [x] 8. `assh` pinned at 5ce7e66 (every way out of serve/agent closes, pre-login limits, the
+      half's log escaped); `sshscreen` passes assh.conf's `Limits` to `server.Start`.
+      `make test-all` (`CGO_ENABLED=0`) passes.
+
 ## What breaks
 
 Nothing to redo. A slot record with a URL that is not https://host[:port] or a label with
