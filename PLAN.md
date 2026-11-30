@@ -1,3 +1,26 @@
+# PLAN: the Strix workflow runs (`fix/strix-workflow`)
+
+Status: **workflow changed**, as aSSH's (tpm2-trust/assh `fix/strix-workflow`, 6cc06a7);
+waiting for the owner's new `STRIX_LLM`/`LLM_API_KEY` and a run on GitHub.
+
+## Goal
+
+aSSH's Strix run 41086407008 ended with exit 1: the LLM provider's content filter refused
+(`ModelRefusalError`, usestrix/strix#1295). kira's workflow is the same, older still: manual
+runs skipped by the job's `if`, no full history, `continue-on-error`, no exit codes.
+
+## Steps
+
+- [x] 1. aSSH's workflow, with kira's `submodules: true` and `quick` as the manual default:
+      manual runs always; PRs from a `*pentest` branch; `fetch-depth: 0`; `--scope-mode diff
+      --diff-base origin/<base_ref>` for PRs, `full` for manual runs; the console in
+      `strix_runs/console.log`; exit 0/1/2 kept, a refusal named in the summary and the PR
+      comment; no `continue-on-error`: an error or a finding fails the job.
+- [ ] 2. The owner sets `STRIX_LLM` and `LLM_API_KEY` (a model that allows security testing).
+- [ ] 3. A manual run (`gh workflow run`) on GitHub.
+
+---
+
 # PLAN: the hardening of the close, one PCR rule, signed PCR 11 (`feat/close-pcr15`)
 
 Status: **implemented** (2026-11-01). The workspace's PLAN.md holds the confirmed plan.
