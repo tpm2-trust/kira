@@ -16,6 +16,8 @@ runs skipped by the job's `if`, no full history, `continue-on-error`, no exit co
       --diff-base origin/<base_ref>` for PRs, `full` for manual runs; the console in
       `strix_runs/console.log`; exit 0/1/2 kept, a refusal named in the summary and the PR
       comment; no `continue-on-error`: an error or a finding fails the job.
+      Refusals are counted: a refused sub-agent leaves the scan going with less coverage
+      (exit 0/2 stand, a warning beside them); the root agent's refusal stops it (exit 1).
 - [ ] 2. The owner sets `STRIX_LLM` and `LLM_API_KEY` (a model that allows security testing).
 - [ ] 3. A manual run (`gh workflow run`) on GitHub.
 
