@@ -1,3 +1,71 @@
+# PLAN: Strix's findings in kira (`fix/strix-findings`, kira and tpm2-verifier)
+
+Status: **implemented**; tpm2-verifier PR #6 (`11c3d16`), kira's PR with the pin. Open: the vault
+scenario in the VM (step 3).
+
+## Goal
+
+Strix's scan of kira (run 46508610547, 2026-11-30) reported two findings. Fix both where they
+are made, not where they show:
+
+- **vuln-0002 (LOW): a vault URL in an unsigned slot record reaches the boot console raw.**
+  `VaultAttestation.unmarshal` (`internal/nvslot/attestation.go`) only requires a non-empty
+  URL; `vaultkey.Start` prints it at `internal/vaultkey/vault.go:641` (and 541/543/549) before
+  `CheckURL` runs in `NewClient`. The record is not signature-checked in the initrd, so whoever
+  writes `KIRAslotN` (root, another OS) can send escape sequences to the console before the
+  passphrase prompt. The same unchecked string is printed in `admin/seal.go:153`,
+  `admin/vault_enrol.go:216, 335, 404` (the label).
+- **vuln-0001 (MEDIUM): SSRF in tpm2-verifier's fetcher.** `fetch.Fetcher` downloads any
+  http(s) URL from a certificate's AIA extension or a vendor submission with a plain
+  `http.Client`: loopback, link-local (cloud metadata), private networks reachable, redirects
+  followed. Reached from `verify.builder.fetchAIA`, `vendorimport.Plan.check`, and CI's
+  `vendor-review.yml` on files of pull requests. kira's binaries do not use `fetch`; the
+  finding is in kira's `tpm2-verifier/` submodule, the fix in the `tpm2-verifier/` checkout.
+
+## Steps
+
+kira:
+
+- [x] 1. `CheckURL` (https://host[:port], `url.Parse`, which refuses control characters) moves
+      to `nvslot` as `CheckVaultURL` (also no user, query or fragment); its two callers use it. `VaultAttestation.unmarshal` calls it, and refuses a label that is not
+      printable (`unicode.IsPrint`, no control characters): a record with either does not
+      parse, as a damaged one. Every reader is covered at once: the boot, `status`, `seal`,
+      `vault enrol`.
+- [x] 2. Tests in `internal/nvslot`: a URL with ESC / newline / `http://` / a path, a label
+      with a control character, each refused; a valid record still round-trips.
+- [ ] 3. `make test-all`; `tools/vmtest.py --fast-kdf --only` the vault scenario from a saved
+      setup (the boot reads the record).
+
+tpm2-verifier:
+
+- [x] 4. `fetch`: the default client's transport dials through a guard (`net.Dialer.Control`)
+      that refuses loopback, unspecified, link-local, private (RFC 1918, ULA `fc00::/7`),
+      CGNAT `100.64.0.0/10`, multicast and the IPv4-mapped forms of these - checked on the
+      address actually dialed, so DNS rebinding and redirects are covered. Redirects: http(s)
+      only, at most 5. A configured proxy (`HTTPS_PROXY`) is dialed as such; the target is
+      then the proxy's to judge.
+- [x] 5. `fetch.WithPrivateNetworks(true)` lifts the guard (tests on `httptest`, a mirror on a
+      private network); `WithClient` stays the caller's own responsibility (documented).
+- [x] 6. Tests: loopback refused by default, allowed with the option; a public-looking
+      redirect to loopback refused; the existing tests use the option.
+- [x] 7. tpm2-verifier's tests (`-race`); the pin moved by hand (`./pin` refuses while the
+      checkout holds the other session's `PLAN.md`); kira's `make test-all` against it: all
+      but `sshscreen` and `phonegate`, which fail on `dev` too here (cgo: AllThreadsSyscall's
+      ENOTSUP) and pass with `CGO_ENABLED=0`; core, the vault's tests.
+
+## What breaks
+
+Nothing to redo. A slot record with a URL that is not https://host[:port] or a label with
+control characters no longer parses; `kira vault enrol` never wrote one. A CRL or AIA URL on a
+private network is refused unless the caller passes `WithPrivateNetworks`.
+
+## Decisions
+
+- tpm2-verifier's uncommitted `PLAN.md` (another session's) stays untouched (the owner).
+- No CLI flag for the guard; the option alone (the owner).
+
+---
+
 # PLAN: the hardening of the close, one PCR rule, signed PCR 11 (`feat/close-pcr15`)
 
 Status: **implemented** (2026-11-01). The workspace's PLAN.md holds the confirmed plan.

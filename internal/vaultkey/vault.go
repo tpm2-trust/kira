@@ -117,15 +117,6 @@ type vaultClient struct {
 	hc   *http.Client
 }
 
-// CheckURL says whether rawURL is a vault's URL: https://host[:port].
-func CheckURL(rawURL string) (*url.URL, error) {
-	u, err := url.Parse(rawURL)
-	if err != nil || u.Scheme != "https" || u.Host == "" || (u.Path != "" && u.Path != "/") {
-		return nil, fmt.Errorf("the vault's URL must be https://host[:port], not %q", rawURL)
-	}
-	return u, nil
-}
-
 // CheckPin says whether pin is a vault's pin.
 func CheckPin(pin string) error {
 	if d, err := hex.DecodeString(strings.TrimPrefix(pin, "sha256:")); !strings.HasPrefix(pin, "sha256:") || err != nil || len(d) != sha256.Size {
@@ -135,7 +126,7 @@ func CheckPin(pin string) error {
 }
 
 func NewClient(rawURL, pin string) (*vaultClient, error) {
-	u, err := CheckURL(rawURL)
+	u, err := nvslot.CheckVaultURL(rawURL)
 	if err != nil {
 		return nil, err
 	}

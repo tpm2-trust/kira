@@ -12,6 +12,7 @@ import (
 	"github.com/tpm2-trust/go-tui-slim/prompt"
 	"github.com/tpm2-trust/go-tui-slim/secret"
 	"github.com/tpm2-trust/kira/internal/diskkey"
+	"github.com/tpm2-trust/kira/internal/nvslot"
 	"github.com/tpm2-trust/kira/internal/vaultkey"
 )
 
@@ -123,7 +124,7 @@ func (c *controller) runVault() error {
 			var err error
 			if url, err = c.ask().Input("The vault's address", "https://host[:port], as 'kira-vault token create' prints it.",
 				url, func(s string) error {
-					_, err := vaultkey.CheckURL(strings.TrimSpace(s))
+					_, err := nvslot.CheckVaultURL(strings.TrimSpace(s))
 					return err
 				}); err != nil {
 				return err
