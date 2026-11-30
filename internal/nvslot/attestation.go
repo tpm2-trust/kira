@@ -6,7 +6,10 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"net/url"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/go-tpm/tpm2"
 	"github.com/tpm2-trust/kira/core/attest"
@@ -129,6 +132,30 @@ func (v *VaultAttestation) Unattended() bool { return len(v.Local.Credential) !=
 
 // Enabled reports whether the method is set up.
 func (v *VaultAttestation) Enabled() bool { return v.URL != "" }
+
+// CheckVaultURL says whether rawURL is a vault's URL: https://host[:port].
+// url.Parse refuses control characters, so a URL that passes prints as it is.
+func CheckVaultURL(rawURL string) (*url.URL, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || (u.Path != "" && u.Path != "/") ||
+		u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return nil, fmt.Errorf("the vault's URL must be https://host[:port], not %q", rawURL)
+	}
+	return u, nil
+}
+
+// checkText says whether the record's strings are what kira writes: the URL
+// a vault's, the label printable. The record is not signature-checked where
+// it is shown first (the boot), so nothing in it may reach a terminal raw.
+func (v *VaultAttestation) checkText() error {
+	if _, err := CheckVaultURL(v.URL); err != nil {
+		return err
+	}
+	if !utf8.ValidString(v.Label) || strings.IndexFunc(v.Label, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+		return fmt.Errorf("the vault method's label %q is not printable text", v.Label)
+	}
+	return nil
+}
 
 // AttestIndexForSlot resolves a slot number or index to the NV index of the
 // slot's blob, where its attestation part lives. Attestation needs one of
@@ -301,6 +328,9 @@ func (p *PhoneAttestation) Marshal() ([]byte, error) {
 }
 
 func (v *VaultAttestation) marshal() ([]byte, error) {
+	if err := v.checkText(); err != nil {
+		return nil, err
+	}
 	pin, err := pinDigest(v.Pin)
 	if err != nil {
 		return nil, err
@@ -366,6 +396,9 @@ func (v *VaultAttestation) unmarshal(data []byte) error {
 	}
 	if v.URL == "" || v.Pin == "" || (len(v.Local.Credential) == 0) != (len(v.Local.EncryptedSecret) == 0) {
 		return fmt.Errorf("the vault method is incomplete")
+	}
+	if err := v.checkText(); err != nil {
+		return err
 	}
 	if len(v.PepperCheck) != 0 && (len(v.PepperCheck) != PepperCheckSize || !v.Pepper || !v.Unattended()) {
 		return fmt.Errorf("the vault method's pepper check is %d bytes, or not for an unattended recipe with a pepper", len(v.PepperCheck))
