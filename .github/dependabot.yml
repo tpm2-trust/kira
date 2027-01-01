@@ -1,7 +1,9 @@
 version: 2
 updates:
   - package-ecosystem: "gomod"
-    directory: "/"
+    directories:
+      - "/"
+      - "/core"
     schedule:
       interval: "daily"
     # The golang.org/x modules included: they raise go.mod's go line to the
