@@ -9,11 +9,13 @@
 # Arch in Setup Mode), setup and both slots sealed, a reboot (the runner types
 # the passphrase), the slots at their generation and PCR 4 as predicted; on
 # Arch, the image rebuilt with kira's hook and the code screen at boot showing
-# both slots' codes, with no PCR mismatch.
+# both slots' codes, with no PCR mismatch; on Debian (Setup Mode) the same with
+# a UKI built by ukify around an initramfs-tools initrd: PCR 11 predicted
+# without systemd's enter-initrd, and 11s refused there.
 #
-# What it does not prove: Debian's code screen (kira's Debian boot is GRUB's;
-# these images boot a UKI), the vault, the phone, SSH at boot; that is
-# tools/vmtest.py's. See README.md here.
+# What it does not prove: a boot without a UKI (every qemu-lab image boots
+# one; the unit tests cover 11u's refusal there), Debian with GRUB, the vault,
+# the phone, SSH at boot; that is tools/vmtest.py's. See README.md here.
 #
 # Build first (from the committed state):  packaging/build-packages.sh arch deb
 # Run:                                     qemu-lab test run tests/qemu-lab/labtest.yaml
@@ -42,6 +44,14 @@ vms:
     tpm: true
     secure_boot: enforcing
     luks: auto
+  - id: deb-uki
+    image: debian-minimal-luks
+    network: nat
+    memory_mb: 2048
+    cpus: 2
+    tpm: true
+    secure_boot: setup-mode
+    luks: auto
   - id: arch-tpm
     image: arch-minimal-luks
     network: nat
@@ -54,13 +64,13 @@ vms:
 artifacts:
   - id: deb-package
     from: build/packages/kira_*_amd64.deb
-    to: { vm: [deb, deb-tpm], path: "${run.dir}/kira.deb" }
+    to: { vm: [deb, deb-tpm, deb-uki], path: "${run.dir}/kira.deb" }
   - id: arch-package
     from: build/packages/kira-*-x86_64.pkg.tar.zst
     to: { vm: [arch, arch-tpm], path: "${run.dir}/kira.pkg.tar.zst" }
   - id: lab
     from: tests/qemu-lab/
-    to: { vm: [deb, arch, deb-tpm, arch-tpm], path: "${run.dir}/lab/" }
+    to: { vm: [deb, arch, deb-tpm, deb-uki, arch-tpm], path: "${run.dir}/lab/" }
 
 setup:
   - id: distro-tools
@@ -141,7 +151,7 @@ suites:
         steps:
           - id: install-deb
             exec:
-              vm: deb-tpm
+              vm: [deb-tpm, deb-uki]
               run: apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q "$LT_RUN_DIR/kira.deb"
               timeout: 15m
           - id: install-arch
@@ -158,6 +168,11 @@ suites:
               vm: deb-tpm
               run: '"$LT_RUN_DIR/lab/checks.sh" sealed'
               env: { SECURE_BOOT: enforcing }
+          - id: sealed-deb-uki
+            tap:
+              vm: deb-uki
+              run: '"$LT_RUN_DIR/lab/checks.sh" sealed'
+              env: { SECURE_BOOT: setup-mode }
           - id: sealed-arch
             tap:
               vm: arch-tpm
@@ -229,7 +244,53 @@ suites:
               run: journalctl -b -u kira.service --no-pager
               expect: { stdout: 'the boot is closed \(PCR 15\)' }
 
+      - id: code-screen-debian
+        description: Debian - a UKI built by ukify around an initramfs-tools initrd, the codes at boot
+        steps:
+          - id: rebuild
+            exec:
+              vm: deb-uki
+              # initramfs-tools with kira's keyscript in crypttab, the root by name on
+              # the command line; the UKI is replaced in place, so systemd-boot's
+              # default entry is unchanged.
+              run: |
+                set -e
+                DEBIAN_FRONTEND=noninteractive apt-get install -y -q systemd-ukify cryptsetup-initramfs
+                dev=$(lsblk -rno NAME,FSTYPE | awk '$2=="crypto_LUKS" {print "/dev/" $1; exit}')
+                uuid=$(blkid -s UUID -o value "$dev")
+                echo "root UUID=$uuid none luks,discard,keyscript=/lib/cryptsetup/scripts/kira" > /etc/crypttab
+                echo "root=/dev/mapper/root rw console=tty0 console=ttyS0,115200n8 loglevel=4" > /etc/kernel/cmdline
+                kver=$(ls /usr/lib/modules | sort -V | tail -n 1)
+                uki=$(ls /boot/EFI/Linux/*.efi)
+                update-initramfs -c -k "$kver"
+                ukify build --linux "/boot/vmlinuz-$kver" --initrd "/boot/initrd.img-$kver" --cmdline @/etc/kernel/cmdline --output "$uki"
+                kira slot approve --unattended 2>&1 | tee "$LT_RUN_DIR/approve.log"
+                grep -q 'Successfully approved' "$LT_RUN_DIR/approve.log"
+              timeout: 15m
+          - id: signed-refused
+            check:
+              vm: deb-uki
+              # The PCR key signs for enter-initrd, which initramfs-tools never extends.
+              run: kira slot add --nvram 3 --pcrs "7e,11s:$(ls /boot/EFI/Linux/*.efi)" </dev/null 2>&1
+              expect: { exit: 1, stdout: 'no signature can ever match' }
+          - id: trigger
+            exec:
+              vm: deb-uki
+              run: setsid sh -c 'sleep 2; systemctl reboot' >/dev/null 2>&1 </dev/null &
+          - id: code-slot-0
+            serial_expect: { vm: deb-uki, regex: '#0: [0-9]{6}(?![0-9])', timeout: 5m, from: trigger }
+          - id: code-slot-1
+            serial_expect: { vm: deb-uki, regex: '#1: [0-9]{6}(?![0-9])', timeout: 60s, from: trigger }
+          - id: no-mismatch
+            serial_expect: { vm: deb-uki, regex: 'PCR Mismatch', absent: true, timeout: 5s, from: trigger }
+          - id: back
+            wait:
+              vm: deb-uki
+              run: systemctl is-system-running --wait
+              until: { stdout: '^(running|degraded)' }
+              timeout: 6m
+
 teardown:
   collect:
-    - { id: journal, vm: [deb, arch, deb-tpm, arch-tpm], run: "journalctl -b --no-pager -n 300" }
-    - { id: failed-units, vm: [deb, arch, deb-tpm, arch-tpm], run: "systemctl --failed --no-pager" }
+    - { id: journal, vm: [deb, arch, deb-tpm, deb-uki, arch-tpm], run: "journalctl -b --no-pager -n 300" }
+    - { id: failed-units, vm: [deb, arch, deb-tpm, deb-uki, arch-tpm], run: "systemctl --failed --no-pager" }

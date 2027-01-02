@@ -21,13 +21,17 @@ Setup Mode; the runner types the passphrase at every boot):
 - after a reboot: the same, and PCR 4 as predicted (`slot approve --if-moved`);
 - Arch: the image rebuilt with kira's hook (mkinitcpio `--uki`, the post hook approves),
   and at the next boot the code screen on the serial console with both slots' codes and
-  no PCR mismatch, the boot closed (PCR 15) after it.
+  no PCR mismatch, the boot closed (PCR 15) after it;
+- Debian (Setup Mode): a UKI built by `ukify` around an initramfs-tools initrd (kira's
+  keyscript in crypttab), approved; `11s` refused for it (no systemd, no `enter-initrd`);
+  at the next boot the code screen with both slots' codes and no PCR mismatch - PCR 11
+  predicted without systemd's step.
 
 ```
 packaging/build-packages.sh arch deb
 qemu-lab test run tests/qemu-lab/labtest.yaml
 ```
 
-Not covered: Debian's code screen (kira's Debian boot is GRUB's, these images boot a
-UKI with systemd-boot), the vault, the phone, SSH at boot, hibernation. Those are
+Not covered: a boot without a UKI (every qemu-lab image boots one; `11u`'s refusal there
+is in the unit tests), Debian with GRUB, the vault, the phone, SSH at boot, hibernation. Those are
 `tools/vmtest.py`'s (docs/TESTING.md).
