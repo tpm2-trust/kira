@@ -3,6 +3,7 @@
 package admin
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -92,6 +93,22 @@ func TestCheckPCR11Source(t *testing.T) {
 		err := checkPCR11Source(spec("7e,11s:" + img["itools"]))
 		if err == nil || !strings.Contains(err.Error(), "no signature can ever match") {
 			t.Errorf("11s on initramfs-tools: %v", err)
+		}
+	})
+
+	t.Run("listing that failed after the unit", func(t *testing.T) {
+		img := fakeImages(t, true, map[string][]string{"partial": systemdInitrd, "short": initramfsTools})
+		ukiInitrdFiles = func(p string) ([]string, error) {
+			if p == img["partial"] {
+				return systemdInitrd, errors.New("unmkinitramfs: zstd failed")
+			}
+			return initramfsTools[:1], errors.New("unmkinitramfs: zstd failed")
+		}
+		if err := checkPCR11Source(spec("7e,11s:" + img["partial"])); err != nil {
+			t.Errorf("a listing that shows the unit: %v", err)
+		}
+		if err := checkPCR11Source(spec("7e,11u:" + img["short"])); err == nil || !strings.Contains(err.Error(), "cannot tell") {
+			t.Errorf("a failed listing without the unit: %v", err)
 		}
 	})
 

@@ -110,11 +110,14 @@ func imagePCR11Phases(ukiPath string) ([]string, error) {
 	if e, ok := phaseCache.m[ukiPath]; ok && e.mod.Equal(st.ModTime()) {
 		return e.phases, nil
 	}
+	// A listing that shows the unit wired is conclusive even when the lister
+	// failed after it (an image of concatenated archives); one that failed
+	// without it cannot tell: it might have stopped before the unit.
 	files, err := ukiInitrdFiles(ukiPath)
-	if err != nil {
+	phases := pcr11PhasesFromListing(files)
+	if err != nil && len(phases) == 0 {
 		return nil, fmt.Errorf("cannot tell which of systemd's steps the initrd of %s extends into PCR 11: %w", ukiPath, err)
 	}
-	phases := pcr11PhasesFromListing(files)
 	phaseCache.m[ukiPath] = phaseEntry{mod: st.ModTime(), phases: phases}
 	return phases, nil
 }
