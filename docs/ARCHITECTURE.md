@@ -1,6 +1,6 @@
 # Architecture
 
-How kira is built: the projects it works with, the three ways a boot
+How kira is built: the four layers, the projects it works with, the three ways a boot
 is checked, the two binaries and their packages, the processes at boot,
 and what is kept where. How to use each part is on the pages this one
 links to.
@@ -53,6 +53,20 @@ flowchart TB
   VREL -. the remote part .-> UNLOCK
   UNLOCK --> CLOSE
 ```
+
+## The four layers
+
+Every part belongs to one of four layers. A machine takes from each only what it uses: the boot
+image carries only those parts, and only those run at boot.
+
+| Layer | The choice | In detail |
+|---|---|---|
+| **The slot** | a boot state your signing key approved: everything else stands on it | [SLOT](SLOT.md) |
+| **Who checks the boot** | a TOTP code you compare with your authenticator; a phone that verifies a TPM quote over Bluetooth LE (experimental); the vault, remote attestation over TLS (experimental) | [CODE](CODE.md), [PHONE](PHONE.md), [VAULT](VAULT.md) |
+| **Where the code screen is** | the console, always; SSH in the boot image, its host key certified by a CA in the TPM (experimental) | [SSH](SSH.md) |
+| **The disk's key** | per LUKS keyslot: cryptsetup's own passphrase, or a recipe combining a password and a salt from this TPM, the phone or the vault. The passphrase can always be typed by hand | [DISK-KEY](DISK-KEY.md) |
+
+The commands of each layer: [COMMANDS.md](COMMANDS.md).
 
 ## The projects
 
