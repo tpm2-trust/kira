@@ -57,6 +57,29 @@ Three ways to check the boot - pick what fits the machine:
 The disk's normal LUKS passphrase always keeps working as a way in ([DISK-KEY](docs/DISK-KEY.md)).
 The layers kira is built from, in detail: [ARCHITECTURE](docs/ARCHITECTURE.md#the-four-layers).
 
+## What your code checks
+
+kira picks what to check from how your machine boots, and builds each choice on a security
+feature the machine already has. You don't have to choose - `kira control` and `slot add`
+do it - but here is what you get:
+
+| Your machine boots | kira checks | Because |
+|---|---|---|
+| a **unified kernel image** (systemd-boot and one signed file with kernel, initrd and command line) | the firmware, what it started, the Secure Boot state, and the image itself | Secure Boot verifies the whole image, and systemd-stub measures kernel, initrd and command line - a changed initrd or an edited command line shows no code |
+| **GRUB** (the usual Debian install) | the firmware, what it started, the Secure Boot state, and GRUB's commands and the files it read | Secure Boot checks GRUB and the kernel but not GRUB's command line or the initrd, so kira checks those itself |
+| neither | the firmware and the Secure Boot state | nothing else in the boot is measured |
+
+A second code, the **fallback**, checks only the Secure Boot state and the kernel: after a
+firmware update it still says "this is your machine" while the main code asks for a new
+approval. Every check holds only while **Secure Boot is on with your own keys** - kira warns
+when it is off or in Setup Mode.
+
+For the curious: each check is a PCR with a letter for where its expected value comes from -
+`r` the TPM register as it is, `e` the firmware's log of this boot, `u` computed from the
+image on disk for the next boot, `s` signed by kira's PCR key. Which is which, the rules for
+each (`11u` needs a boot through a unified kernel image, for example) and why kira recommends
+what it does: [PCR-SELECTION](docs/PCR-SELECTION.md).
+
 ## How it fits
 
 kira is one part of [tpm2-trust](https://github.com/tpm2-trust). It uses
@@ -108,6 +131,7 @@ trust boundaries are in [SECURITY-BACKGROUND](docs/SECURITY-BACKGROUND.md).
 **Using it**
 - [INSTALL](docs/INSTALL.md) - requirements, building, the Arch and Debian packages, uninstalling
 - [CONTROL](docs/CONTROL.md) - `kira control`, the guided setup screen
+- [PCR-SELECTION](docs/PCR-SELECTION.md) - what each check (PCR and source) is, and why kira picks it
 - [COMMANDS](docs/COMMANDS.md) - the commands by layer
 - [SLOT](docs/SLOT.md) - the slot: a boot state your signing key approved, and choosing its PCRs
 - [CODE](docs/CODE.md) - the TOTP code only the approved boot can show
