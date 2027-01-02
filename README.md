@@ -7,6 +7,11 @@
 A TPM2 based tool to recognize modifications on your system !before! entering passphrases to unlock your disk.
 Time-Based One-Time-Password Tokens calculated on Secrets, that the TPM2 reveals only when the device is in an unmodified state.
 
+In plain words: someone with access to your laptop could replace its boot software with one that
+records your disk passphrase. kira lets you see, **before you type the passphrase**, whether the
+machine still boots exactly what you approved - and it can release the disk's key only on such a
+boot. It is for people who encrypt their Linux disk (LUKS) and want to detect tampering with the boot.
+
 <p align="center">
   <img src=".github/ssh.gif" alt="kira demo" />
 </p>
@@ -17,6 +22,14 @@ Time-Based One-Time-Password Tokens calculated on Secrets, that the TPM2 reveals
 > kira is currently in **alpha**. Expect breaking changes between versions.
 
 ## What it does
+
+A few terms first:
+
+- **TPM** (Trusted Platform Module): the security chip in most PCs. It can keep secrets and hand
+  them out only while the machine is in a given state.
+- **PCRs** (Platform Configuration Registers): registers in the TPM into which the firmware and the
+  boot loader record ("measure") every piece of the boot. Another boot gives other values.
+- **TOTP**: the six-digit codes of an authenticator app, as used for two-factor logins.
 
 Before you type a passphrase, kira shows whether this machine still boots what you approved.
 The TPM only opens what kira keeps in it while the boot measurements match the values your
@@ -31,21 +44,33 @@ flowchart LR
   CLOSE --> DISK["The disk's key<br/>as its LUKS2 token says"]
 ```
 
-Every part belongs to one of four layers. A machine takes from each only what it uses: the boot
-image carries only those parts, and only those run at boot.
+Three ways to check the boot - pick what fits the machine:
 
-| Layer | The choice | In detail |
-|---|---|---|
-| **The slot** | a boot state your signing key approved: everything else stands on it | [SLOT](docs/SLOT.md) |
-| **Who checks the boot** | a TOTP code you compare with your authenticator; a phone that verifies a TPM quote over Bluetooth LE (experimental); the vault, remote attestation over TLS (experimental) | [CODE](docs/CODE.md), [PHONE](docs/PHONE.md), [VAULT](docs/VAULT.md) |
-| **Where the code screen is** | the console, always; SSH in the boot image, its host key certified by a CA in the TPM (experimental) | [SSH](docs/SSH.md) |
-| **The disk's key** | per LUKS keyslot: cryptsetup's own passphrase, or a recipe combining a password and a salt from this TPM, the phone or the vault. The passphrase can always be typed by hand | [DISK-KEY](docs/DISK-KEY.md) |
+- **A code** on the boot screen (console, or over SSH): compare it with your authenticator app.
+  It only matches when the TPM was in the approved state. [CODE](docs/CODE.md)
+- **Your phone** (experimental): the [Marify](https://github.com/tpm2-trust/marify) app verifies
+  the boot over Bluetooth LE, next to the machine, and can hold part of the disk's key. [PHONE](docs/PHONE.md)
+- **A vault** (experimental): [kira-vault](https://github.com/tpm2-trust/kira-vault), a small server,
+  checks the boot over the network and releases its part of the disk's key only to an approved
+  boot - for unlocking without anyone at the keyboard. [VAULT](docs/VAULT.md)
 
+The disk's normal LUKS passphrase always keeps working as a way in ([DISK-KEY](docs/DISK-KEY.md)).
+The layers kira is built from, in detail: [ARCHITECTURE](docs/ARCHITECTURE.md#the-four-layers).
+
+## How it fits
+
+kira is one part of [tpm2-trust](https://github.com/tpm2-trust). It uses
+[aSSH](https://github.com/tpm2-trust/assh) for the SSH server in the boot image and the SSH
+CA (certificate authority) held in the TPM, [tpm2-verifier](https://github.com/tpm2-trust/tpm2-verifier)
+for the TPM vendors' root certificates, and [go-uefi-slim](https://github.com/tpm2-trust/go-uefi-slim)
+and [go-tui-slim](https://github.com/tpm2-trust/go-tui-slim) for EFI variables and its terminal screens;
+the phone app and the vault speak with it through its shared `core/` module.
 How the parts fit together, with [aSSH](assh/README.md), kira-vault and the Marify app: [ARCHITECTURE](docs/ARCHITECTURE.md).
 
 ## Requirements
 
 - A TPM 2.0 and Linux with its kernel support
+- Arch Linux or Debian (the hooks for mkinitcpio and initramfs-tools)
 - To build: Go 1.26 or later
 
 Details, and what a TPM with only a SHA-1 bank means: [INSTALL](docs/INSTALL.md), [SLOT](docs/SLOT.md).
@@ -66,34 +91,53 @@ Or the code alone, by hand: `sudo kira setup`, `sudo kira slot add --totp` (scan
 prints), rebuild the boot image, reboot, and compare the code on the code screen with your authenticator.
 
 Packages for Arch and Debian, the disk's route and uninstalling: [INSTALL](docs/INSTALL.md), [BOOT-INTEGRATION](docs/BOOT-INTEGRATION.md).
-
-## Commands
-
-Everything but the help needs root. `kira help` is one screen, `kira help <command>` a command's page.
-
-| | |
-|---|---|
-| Guided | `control` |
-| The slot | `setup` · `slot add\|approve\|info\|list\|status\|delete` · `status` |
-| Who checks the boot | the code screen at boot · `phone ...` |
-| The disk's key | `luks ...` · `phone salt ...` · `vault ...` |
-| The boot image | `initramfs plan`; in the image `kira-boot`: `run`, `close`, `machine-id`, `unlock-key`, `ssh-child`, `gate-child` |
-| By hand | `yubikey list` · `pcrtips` · `version` |
-
-## Documentation
-
-| | |
-|---|---|
-| **Using it** | [INSTALL](docs/INSTALL.md) · [CONTROL](docs/CONTROL.md) · [SLOT](docs/SLOT.md) · [CODE](docs/CODE.md) · [PHONE](docs/PHONE.md) · [VAULT](docs/VAULT.md) · [SSH](docs/SSH.md) · [DISK-KEY](docs/DISK-KEY.md) |
-| **When something is wrong** | [TROUBLESHOOTING](docs/TROUBLESHOOTING.md) · [DEBUG-BLE](docs/DEBUG-BLE.md) · [PLATFORM-OBSERVATIONS](docs/PLATFORM-OBSERVATIONS.md) |
-| **How it works** | [ARCHITECTURE](docs/ARCHITECTURE.md) · [BOOT-INTEGRATION](docs/BOOT-INTEGRATION.md) · [SEALING](docs/SEALING.md) · [PROTOCOL-BLE](docs/PROTOCOL-BLE.md) · [SECURITY-BACKGROUND](docs/SECURITY-BACKGROUND.md) · [NV-INDICES](docs/NV-INDICES.md) |
-| **Working on it** | [PROJECT-STRUCTURE](docs/PROJECT-STRUCTURE.md) · [TESTING](docs/TESTING.md) · [AGENTS](AGENTS.md) |
-| **Plans and records** | [HISTORY](HISTORY.md) · the `docs/PLAN-*.md` files · [pentest 1](docs/pentest1/penetration_test_report.md) · [pentest 2](docs/pentest2/) |
+Every command, by layer: [COMMANDS](docs/COMMANDS.md); on the machine, `kira help`.
 
 ## Security
 
+- A matching code, phone or vault tells you the boot is the one your signing key approved; a
+  change to the boot (a new kernel, firmware update) needs a new approval (`kira slot approve`,
+  which the image hooks run) - see [SLOT](docs/SLOT.md).
+- The phone, the vault and SSH in the boot image are **experimental**.
+
 Report a vulnerability as [SECURITY.md](SECURITY.md) says. The cryptographic design, the threat model and the
 trust boundaries are in [SECURITY-BACKGROUND](docs/SECURITY-BACKGROUND.md).
+
+## Documentation
+
+**Using it**
+- [INSTALL](docs/INSTALL.md) - requirements, building, the Arch and Debian packages, uninstalling
+- [CONTROL](docs/CONTROL.md) - `kira control`, the guided setup screen
+- [COMMANDS](docs/COMMANDS.md) - the commands by layer
+- [SLOT](docs/SLOT.md) - the slot: a boot state your signing key approved, and choosing its PCRs
+- [CODE](docs/CODE.md) - the TOTP code only the approved boot can show
+- [PHONE](docs/PHONE.md) - the phone (Marify) verifies the boot
+- [VAULT](docs/VAULT.md) - the disk's salt from kira-vault
+- [SSH](docs/SSH.md) - the code screen over SSH in the boot image
+- [DISK-KEY](docs/DISK-KEY.md) - how a LUKS volume's key is made at boot
+
+**When something is wrong**
+- [TROUBLESHOOTING](docs/TROUBLESHOOTING.md) - codes that stop matching, common errors, exit status
+- [DEBUG-BLE](docs/DEBUG-BLE.md) - the phone check at boot over Bluetooth LE
+- [PLATFORM-OBSERVATIONS](docs/PLATFORM-OBSERVATIONS.md) - measured facts about the platforms
+
+**How it works**
+- [ARCHITECTURE](docs/ARCHITECTURE.md) - the layers, the projects, the two binaries, the boot
+- [BOOT-INTEGRATION](docs/BOOT-INTEGRATION.md) - what the hooks put into the boot image on Arch and Debian
+- [SEALING](docs/SEALING.md) - the measure point, SHA-1-only TPMs, own signing keys, several slots
+- [PROTOCOL-BLE](docs/PROTOCOL-BLE.md) - the Bluetooth LE attestation protocol
+- [SECURITY-BACKGROUND](docs/SECURITY-BACKGROUND.md) - the cryptographic design and the threat model
+- [NV-INDICES](docs/NV-INDICES.md) - what kira, kira-vault and aSSH keep in the TPM
+
+**Working on it**
+- [PROJECT-STRUCTURE](docs/PROJECT-STRUCTURE.md) - where things are in the repository
+- [TESTING](docs/TESTING.md) - the test depths and how to run them
+- [AGENTS](AGENTS.md) - standing decisions for contributors
+
+**Plans and records**
+- [HISTORY](HISTORY.md) - what was superseded and why
+- the `docs/PLAN-*.md` files - design plans
+- [pentest 1](docs/pentest1/penetration_test_report.md), [pentest 2](docs/pentest2/) - penetration test reports
 
 ## History
 
