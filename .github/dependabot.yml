@@ -9,6 +9,21 @@ updates:
     # The golang.org/x modules included: they raise go.mod's go line to the
     # Go before the current one at most, and the builds use the current one
     # anyway (see .github/actions/go-latest).
+    ignore:
+      # go-tpm is pinned by intent, one pseudo-version in every module of the
+      # workspace (they end up in one binary): moved by hand, in all at once.
+      - dependency-name: "github.com/google/go-tpm"
+
+  # The Go tools CI installs (govulncheck), pinned as tool directives in a
+  # module of their own. go.mod lists a tool's module as indirect, which
+  # Dependabot leaves alone unless allowed by name.
+  - package-ecosystem: "gomod"
+    directory: "/tools"
+    schedule:
+      interval: "daily"
+    allow:
+      - dependency-name: "golang.org/x/vuln"
+        dependency-type: "all"
 
   # The actions the workflows and the composite action use: a major behind
   # means the deprecated Node runtime, and the warning in every job's log.
