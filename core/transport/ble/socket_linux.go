@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -86,11 +87,12 @@ func firstAdapter() int {
 	entries, _ := os.ReadDir("/sys/class/bluetooth")
 	best := -1
 	for _, e := range entries {
-		n, err := strconv.Atoi(strings.TrimPrefix(e.Name(), "hci"))
+		// An HCI device index is a u16 in the kernel's ABI.
+		u, err := strconv.ParseUint(strings.TrimPrefix(e.Name(), "hci"), 10, 16)
 		if err != nil || !strings.HasPrefix(e.Name(), "hci") {
 			continue
 		}
-		if best < 0 || n < best {
+		if n := int(u); best < 0 || n < best {
 			best = n
 		}
 	}
@@ -103,6 +105,11 @@ func firstAdapter() int {
 func openUserChannel(dev int, unblock bool, rfkill io.Writer, logf func(string, ...any)) (hciTransport, func(), error) {
 	if logf == nil {
 		logf = func(string, ...any) {}
+	}
+	// The kernel's HCI device index is a u16: a larger number would wrap
+	// into another adapter's index where it is converted below.
+	if dev < 0 || dev > math.MaxUint16 {
+		return nil, nil, fmt.Errorf("ble: no Bluetooth adapter hci%d (an adapter is hci0 to hci%d)", dev, math.MaxUint16)
 	}
 	if _, err := os.Stat(fmt.Sprintf("/sys/class/bluetooth/hci%d", dev)); err != nil {
 		return nil, nil, errRetry{fmt.Errorf("ble: no Bluetooth adapter hci%d (kernel module or firmware missing?)", dev)}
