@@ -5,16 +5,23 @@
 # systemd units are sound, the initramfs is rebuilt with kira in it, the machine
 # boots again with kira installed, and removing the package leaves nothing behind.
 #
-# What it does not prove: anything with a TPM or a LUKS disk (labtest v1 VMs
-# have neither); that is tools/vmtest.py's. See README.md here.
+# The tpm suite: on LUKS images with a TPM (Debian with Secure Boot enforcing,
+# Arch in Setup Mode), setup and both slots sealed, a reboot (the runner types
+# the passphrase), the slots at their generation and PCR 4 as predicted; on
+# Arch, the image rebuilt with kira's hook and the code screen at boot showing
+# both slots' codes, with no PCR mismatch.
+#
+# What it does not prove: Debian's code screen (kira's Debian boot is GRUB's;
+# these images boot a UKI), the vault, the phone, SSH at boot; that is
+# tools/vmtest.py's. See README.md here.
 #
 # Build first (from the committed state):  packaging/build-packages.sh arch deb
 # Run:                                     qemu-lab test run tests/qemu-lab/labtest.yaml
 apiVersion: labtest/v1
 minRunner: "1.0"
 name: kira-packages
-description: kira's Debian and Arch packages - install, boot, remove - on stock machines
-timeout: 40m
+description: kira's Debian and Arch packages - install, boot, remove; with a TPM - seal, reboot, the code screen
+timeout: 60m
 
 vms:
   - id: deb
@@ -27,21 +34,37 @@ vms:
     network: nat
     memory_mb: 2048
     cpus: 2
+  - id: deb-tpm
+    image: debian-minimal-luks
+    network: nat
+    memory_mb: 2048
+    cpus: 2
+    tpm: true
+    secure_boot: enforcing
+    luks: auto
+  - id: arch-tpm
+    image: arch-minimal-luks
+    network: nat
+    memory_mb: 2048
+    cpus: 2
+    tpm: true
+    secure_boot: setup-mode
+    luks: auto
 
 artifacts:
   - id: deb-package
     from: build/packages/kira_*_amd64.deb
-    to: { vm: deb, path: "${run.dir}/kira.deb" }
+    to: { vm: [deb, deb-tpm], path: "${run.dir}/kira.deb" }
   - id: arch-package
     from: build/packages/kira-*-x86_64.pkg.tar.zst
-    to: { vm: arch, path: "${run.dir}/kira.pkg.tar.zst" }
+    to: { vm: [arch, arch-tpm], path: "${run.dir}/kira.pkg.tar.zst" }
   - id: lab
     from: tests/qemu-lab/
-    to: { vm: [deb, arch], path: "${run.dir}/lab/" }
+    to: { vm: [deb, arch, deb-tpm, arch-tpm], path: "${run.dir}/lab/" }
 
 setup:
   - id: distro-tools
-    vm: arch
+    vm: [arch, arch-tpm]
     # mkinitcpio is only an optdepend; the test builds an initramfs with kira's hook.
     run: pacman -Sy --noconfirm --needed mkinitcpio
     timeout: 10m
@@ -111,7 +134,102 @@ suites:
               run: '"$LT_RUN_DIR/lab/checks.sh" removed'
               timeout: 15m
 
+  - id: tpm
+    scenarios:
+      - id: install
+        required: true
+        steps:
+          - id: install-deb
+            exec:
+              vm: deb-tpm
+              run: apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q "$LT_RUN_DIR/kira.deb"
+              timeout: 15m
+          - id: install-arch
+            exec:
+              vm: arch-tpm
+              run: pacman -U --noconfirm "$LT_RUN_DIR/kira.pkg.tar.zst"
+              timeout: 10m
+
+      - id: seal
+        required: true
+        steps:
+          - id: sealed-deb
+            tap:
+              vm: deb-tpm
+              run: '"$LT_RUN_DIR/lab/checks.sh" sealed'
+              env: { SECURE_BOOT: enforcing }
+          - id: sealed-arch
+            tap:
+              vm: arch-tpm
+              run: '"$LT_RUN_DIR/lab/checks.sh" sealed'
+              env: { SECURE_BOOT: setup-mode }
+
+      - id: reboot
+        steps:
+          - id: boot-id
+            exec:
+              vm: [deb-tpm, arch-tpm]
+              run: cat /proc/sys/kernel/random/boot_id > "$LT_RUN_DIR/boot_id.sealed"
+          - id: reboot
+            exec:
+              vm: [deb-tpm, arch-tpm]
+              run: setsid sh -c 'sleep 2; systemctl reboot' >/dev/null 2>&1 </dev/null &
+          - id: back
+            wait:
+              vm: [deb-tpm, arch-tpm]
+              run: '[ "$(cat /proc/sys/kernel/random/boot_id)" != "$(cat "$LT_RUN_DIR/boot_id.sealed")" ] && systemctl is-system-running --wait'
+              until: { stdout: '^(running|degraded)' }
+              timeout: 6m
+          - id: after-boot-deb
+            tap:
+              vm: deb-tpm
+              run: '"$LT_RUN_DIR/lab/checks.sh" sealed-booted'
+              env: { SECURE_BOOT: enforcing }
+          - id: after-boot-arch
+            tap:
+              vm: arch-tpm
+              run: '"$LT_RUN_DIR/lab/checks.sh" sealed-booted'
+              env: { SECURE_BOOT: setup-mode }
+
+      - id: code-screen
+        description: Arch - the UKI rebuilt with kira's hook, the codes at boot
+        steps:
+          - id: rebuild
+            exec:
+              vm: arch-tpm
+              # The image's cmdline stays (root by GPT auto-discovery); the UKI is
+              # replaced in place, so systemd-boot's entry is unchanged.
+              run: |
+                tr ' ' '\n' < /proc/cmdline | grep -v '^BOOT_IMAGE' | tr '\n' ' ' > /etc/kernel/cmdline
+                printf 'MODULES=()\nBINARIES=()\nFILES=()\nHOOKS=(base systemd autodetect modconf block keyboard sd-kira sd-encrypt filesystems fsck)\n' > /etc/mkinitcpio.conf
+                kver=$(ls /usr/lib/modules | sort -V | tail -n 1)
+                uki=$(ls /boot/EFI/Linux/*.efi)
+                mkinitcpio -k "$kver" --uki "$uki" --cmdline /etc/kernel/cmdline 2>&1 | tee "$LT_RUN_DIR/mkinitcpio.log"
+                grep -q 'kira: approval completed successfully' "$LT_RUN_DIR/mkinitcpio.log"
+              timeout: 10m
+          - id: trigger
+            exec:
+              vm: arch-tpm
+              run: setsid sh -c 'sleep 2; systemctl reboot' >/dev/null 2>&1 </dev/null &
+          - id: code-slot-0
+            serial_expect: { vm: arch-tpm, regex: '#0: [0-9]{6}(?![0-9])', timeout: 5m, from: trigger }
+          - id: code-slot-1
+            serial_expect: { vm: arch-tpm, regex: '#1: [0-9]{6}(?![0-9])', timeout: 60s, from: trigger }
+          - id: no-mismatch
+            serial_expect: { vm: arch-tpm, regex: 'PCR Mismatch', absent: true, timeout: 5s, from: trigger }
+          - id: back
+            wait:
+              vm: arch-tpm
+              run: systemctl is-system-running --wait
+              until: { stdout: '^(running|degraded)' }
+              timeout: 6m
+          - id: closed
+            check:
+              vm: arch-tpm
+              run: journalctl -b -u kira.service --no-pager
+              expect: { stdout: 'the boot is closed \(PCR 15\)' }
+
 teardown:
   collect:
-    - { id: journal, vm: [deb, arch], run: "journalctl -b --no-pager -n 300" }
-    - { id: failed-units, vm: [deb, arch], run: "systemctl --failed --no-pager" }
+    - { id: journal, vm: [deb, arch, deb-tpm, arch-tpm], run: "journalctl -b --no-pager -n 300" }
+    - { id: failed-units, vm: [deb, arch, deb-tpm, arch-tpm], run: "systemctl --failed --no-pager" }

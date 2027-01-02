@@ -44,6 +44,26 @@ no_crash() {
     esac
 }
 
+# kira status on a sealed machine: both slots at their generation, signed by
+# this machine's key; Secure Boot read from the firmware as $SECURE_BOOT says
+# the VM has it (enforcing: no warning; setup-mode: the Setup Mode warning).
+status_checks() {
+    st=$(kira status 2>&1)
+    for n in 0 1; do
+        line=$(printf '%s\n' "$st" | grep -E "^  slot $n ")
+        case $line in
+        *"(matches)"*"signed by this machine's key"*) lt_ok "status: slot $n at its generation, signed" ;;
+        *) lt_fail "status: slot $n at its generation, signed" got="$line" ;;
+        esac
+    done
+    sb=$(printf '%s\n' "$st" | grep 'Secure Boot' || true)
+    case $SECURE_BOOT:$sb in
+    enforcing:) lt_ok "Secure Boot read as on (no warning)" ;;
+    setup-mode:*"Setup Mode"*) lt_ok "Secure Boot read as in Setup Mode" ;;
+    *) lt_fail "Secure Boot read as $SECURE_BOOT" got="$sb" ;;
+    esac
+}
+
 case $phase in
 installed)
     check "kira version" kira version
@@ -94,8 +114,30 @@ removed)
         check "an initramfs still builds" mkinitcpio -k "$kver" -g "$LT_RUN_DIR/initramfs-removed.img"
     fi
     ;;
+sealed)
+    # A machine with a TPM: the signing key, both slots, their generation.
+    check "kira setup --local" kira setup --local
+    check "kira slot add --totp" sh -c 'kira slot add --totp </dev/null'
+    list=$(kira slot list 2>&1)
+    for n in 0 1; do
+        if printf '%s\n' "$list" | grep -q "#$n (0x0180301$n): record KIRAslot$n"; then
+            lt_ok "slot $n sealed"
+        else
+            lt_fail "slot $n sealed" got="$(printf '%s' "$list" | head -c 300)"
+        fi
+    done
+    status_checks
+    ;;
+sealed-booted)
+    status_checks
+    out=$(kira slot approve --if-moved --unattended 2>&1)
+    case $out in
+    *"No slot's PCR 4 has moved"*) lt_ok "PCR 4 as predicted: no slot's PCR 4 moved" ;;
+    *) lt_fail "PCR 4 as predicted: no slot's PCR 4 moved" got="$(printf '%s' "$out" | tail -c 300)" ;;
+    esac
+    ;;
 *)
-    echo "checks.sh: installed|booted|removed" >&2
+    echo "checks.sh: installed|booted|removed|sealed|sealed-booted" >&2
     exit 2
     ;;
 esac

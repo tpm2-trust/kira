@@ -13,11 +13,21 @@ with the distribution's package manager, and checks:
 - the machine boots again with kira installed, no kira unit failed;
 - removing the package leaves no file of kira's, and an initramfs still builds.
 
+The `tpm` suite, on LUKS images with a TPM (Debian with Secure Boot enforcing, Arch in
+Setup Mode; the runner types the passphrase at every boot):
+
+- `setup --local` and `slot add --totp`: both slots sealed; `status` shows them at their
+  generation, signed, and Secure Boot as the firmware has it;
+- after a reboot: the same, and PCR 4 as predicted (`slot approve --if-moved`);
+- Arch: the image rebuilt with kira's hook (mkinitcpio `--uki`, the post hook approves),
+  and at the next boot the code screen on the serial console with both slots' codes and
+  no PCR mismatch, the boot closed (PCR 15) after it.
+
 ```
 packaging/build-packages.sh arch deb
 qemu-lab test run tests/qemu-lab/labtest.yaml
 ```
 
-Not covered: the TPM and the LUKS disk (labtest v1 machines have neither), the code
-screen at boot (qemu-lab's images boot a unified kernel image whose initrd is not
-rebuilt with kira's hook). Those are `tools/vmtest.py`'s (docs/TESTING.md).
+Not covered: Debian's code screen (kira's Debian boot is GRUB's, these images boot a
+UKI with systemd-boot), the vault, the phone, SSH at boot, hibernation. Those are
+`tools/vmtest.py`'s (docs/TESTING.md).
