@@ -22,7 +22,9 @@ type SystemdEvent struct {
 }
 
 // SystemdLogEvents is what the log at path records for pcr in the bank algo ("sha1", "sha256"),
-// in order. Nil without a log; a record that does not parse is left out.
+// in order. Nil without a log; a record that does not parse is left out, and so is
+// one of an NvPCR (systemd's NV-index-backed registers: "nv_index" in place of
+// "pcr"), which extends no PCR.
 func SystemdLogEvents(path string, pcr int, algo string) []SystemdEvent {
 	f, err := os.Open(path)
 	if err != nil {
@@ -36,7 +38,7 @@ func SystemdLogEvents(path string, pcr int, algo string) []SystemdEvent {
 	var out []SystemdEvent
 	for _, line := range strings.Split(string(raw), "\x1e") {
 		var rec struct {
-			PCR     int `json:"pcr"`
+			PCR     *int `json:"pcr"`
 			Digests []struct {
 				HashAlg string `json:"hashAlg"`
 				Digest  string `json:"digest"`
@@ -45,7 +47,7 @@ func SystemdLogEvents(path string, pcr int, algo string) []SystemdEvent {
 				String string `json:"string"`
 			} `json:"content"`
 		}
-		if json.Unmarshal([]byte(line), &rec) != nil || rec.PCR != pcr {
+		if json.Unmarshal([]byte(line), &rec) != nil || rec.PCR == nil || *rec.PCR != pcr {
 			continue
 		}
 		for _, d := range rec.Digests {

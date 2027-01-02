@@ -26,3 +26,18 @@ func TestSystemdLogEvents(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// systemd 258+ logs its NvPCRs' extends beside the PCRs': a record without
+// "pcr" is none of PCR 0's events.
+func TestSystemdLogEventsLeavesOutNvPCRs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "log")
+	body := "\x1e{\"nv_index\":30474753,\"digests\":[{\"hashAlg\":\"sha256\",\"digest\":\"aabb\"}],\"content\":{\"nvIndexName\":\"cryptsetup\",\"string\":\"cryptsetup-keyslot:root\"}}\n" +
+		"\x1e{\"pcr\":0,\"digests\":[{\"hashAlg\":\"sha256\",\"digest\":\"ccdd\"}],\"content\":{\"string\":\"os-separator\"}}\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	events := SystemdLogEvents(path, 0, "sha256")
+	if len(events) != 1 || events[0].What != "os-separator" {
+		t.Fatalf("PCR 0's events: %+v", events)
+	}
+}
