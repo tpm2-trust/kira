@@ -54,6 +54,9 @@ func TestSlotWithSignedPCR11(t *testing.T) {
 	if err := adoptUKIConf(); err != nil {
 		t.Fatal(err)
 	}
+	// The test's images carry a placeholder, not an initrd: as a systemd
+	// initrd's, booted through systemd-stub (pcr11source.go).
+	asSystemdUKIBoot(t)
 	oldPaths := measure.BootPCRSignaturePaths
 	sigFile := filepath.Join(dir, "tpm2-pcr-signature.json")
 	measure.BootPCRSignaturePaths = []string{sigFile}

@@ -18,10 +18,17 @@ const DefaultUKIPath = "/boot/EFI/Linux/arch-linux.efi"
 // TPM2PCRKernelBoot is the PCR systemd-stub measures the unified kernel image into.
 const TPM2PCRKernelBoot = 11
 
-// MeasurePointPhases are the boot phases systemd has already measured into
-// PCR 11 by the time kira runs. systemd-pcrphase-initrd is ordered before
-// cryptsetup-pre.target, and kira orders itself after it.
+// MeasurePointPhases are the boot phases a systemd initrd has already measured
+// into PCR 11 by the time kira runs. systemd-pcrphase-initrd is ordered before
+// cryptsetup-pre.target, and kira orders itself after it. It is also the phase
+// the PCR key signs PCR 11 for (11s).
 var MeasurePointPhases = []string{EnterInitrdWord}
+
+// UKIPhases is the boot phases the image at ukiPath extends into PCR 11 before
+// kira runs: MeasurePointPhases for a systemd initrd, none for initramfs-tools.
+// It is read from the image's own initrd; the admin layer, which can list an
+// image, sets it. The default is a systemd initrd's.
+var UKIPhases = func(ukiPath string) ([]string, error) { return MeasurePointPhases, nil }
 
 // ukiSectionMeasurements returns, in order, the digests systemd-stub extends
 // for the given image (uki.Measurements).

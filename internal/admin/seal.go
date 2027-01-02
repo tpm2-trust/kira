@@ -105,6 +105,10 @@ func Seal(tpmPath, pcrsStr string, nvramIndex uint32, pubKeyPath, privKeyPath st
 	if err := checkGRUBSelection(specs, GRUBBoot("")); err != nil {
 		return fmt.Errorf("cannot seal: %w", err)
 	}
+	// PCR 11 from an image only where it can be the register's (pcr11source.go).
+	if err := checkPCR11Source(specs); err != nil {
+		return fmt.Errorf("cannot seal: %w", err)
+	}
 	measure.WarnSecureBoot()
 	// The fallback slot has no platform PCRs by design (default_pcrs.go).
 	if !(isFallbackSelection(specs) && nvramIndex == nvslot.ResolveNVRAMIndex(FallbackSlot)) {

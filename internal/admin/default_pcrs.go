@@ -87,6 +87,11 @@ func signedIfSigning(sel string) string {
 	if uki == "" || ukiSignedReason(uki) != "" {
 		return sel
 	}
+	// The signature is for systemd's enter-initrd: an initrd that does not
+	// extend it (initramfs-tools) keeps 11u (pcr11source.go).
+	if phases, err := imagePCR11Phases(uki); err != nil || len(phases) == 0 {
+		return sel
+	}
 	return strings.Replace(sel, "11u", "11s", 1)
 }
 
