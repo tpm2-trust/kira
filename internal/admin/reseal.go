@@ -368,6 +368,10 @@ func Reseal(tpmPath, pcrsStr string, nvramIndex uint32, pubKeyPath, privKeyPath 
 	hashAlgo := sealedBlob.GetHashAlgo()
 	fmt.Printf("Hash algorithm: %s (%d-byte PCR digests)\n", hashAlgo.DisplayString(), hashAlgo.DigestSize())
 
+	// PCR 11 from an image only where it can be the register's (pcr11source.go).
+	if err := checkPCR11Source(specsToUse); err != nil {
+		return fmt.Errorf("cannot approve: %w", err)
+	}
 	measure.WarnAboutPCRSelection(specsToUse)
 	measure.WarnAboutHashAlgo(hashAlgo)
 	printResealSources(specsToUse)

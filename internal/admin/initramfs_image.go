@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -17,17 +19,25 @@ import (
 // by systemd-modules-load in the image.
 const btModulesLoadConf = "etc/modules-load.d/kira-bluetooth.conf"
 
-// listImage lists an image's files; a var for the tests.
+// listImage lists an image's files; a var for the tests. On a failure it
+// returns what the tool listed before it failed, with the error: an image of
+// several concatenated archives (mkosi's) can list whole and fail on its tail.
 var listImage = func(img string) ([]string, error) {
 	tool := "lsinitcpio"
 	if isDebianInitramfs() {
 		tool = "lsinitramfs"
 	}
 	out, err := exec.Command(tool, img).Output()
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	if err != nil {
-		return nil, fmt.Errorf("%s %s: %w", tool, img, err)
+		// The tool's own words say why (a decompressor missing, say).
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && len(bytes.TrimSpace(ee.Stderr)) > 0 {
+			return lines, fmt.Errorf("%s %s: %w: %s", tool, img, err, strings.TrimSpace(string(ee.Stderr)))
+		}
+		return lines, fmt.Errorf("%s %s: %w", tool, img, err)
 	}
-	return strings.Split(strings.TrimSpace(string(out)), "\n"), nil
+	return lines, nil
 }
 
 // bootImages is the image the next boot starts: the first preset's default

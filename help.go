@@ -280,8 +280,14 @@ one named (else 0), the PCRs named (else the selection).
   --pcrs LIST        PCRs with a source suffix each:
                        r  read from the TPM's registers (default)
                        e  replayed from the event log (PCRs 0-12)
-                       u[:PATH]  computed from the unified kernel image (PCR 11)
+                       u[:PATH]  computed from the unified kernel image (PCR 4 and
+                          11); 11u only on a boot through one (systemd-stub),
+                          with the steps its initrd takes (enter-initrd from a
+                          systemd initrd, none from initramfs-tools)
+                       s[:PATH]  PCR 11 signed by the PCR key for enter-initrd:
+                          only with a systemd initrd
                      "0e,2e,7e"  "0e,2e,4u,7e,11u"  "0e,2,7e"
+                     Which to choose, and why: docs/PCR-SELECTION.md
                      PCRs 0-7, 9 and 12-14 are sealed to their values before
                      systemd-pcrosseparator.service: the code shows before
                      it, and the separator then locks the key until the next

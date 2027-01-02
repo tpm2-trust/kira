@@ -89,7 +89,8 @@ Each PCR index can have a **source suffix** that controls where the value comes 
 |--------|--------|---------|-------|
 | *(none)* or `r` | TPM register | `0`, `7r` | Reads current live value from the TPM |
 | `e` | Eventlog | `0e`, `7e` | Calculates from `/sys/kernel/security/tpm0/binary_bios_measurements` (PCRs 0–12) |
-| `u[:PATH]` | Unified kernel image | `11u`, `11u:/boot/EFI/Linux/arch-linux.efi` | Replays systemd-stub's section measurements natively (PCR 11 only) |
+| `u[:PATH]` | Unified kernel image | `4u`, `11u`, `11u:/boot/EFI/Linux/arch-linux.efi` | PCR 4: the loader and kernel predicted for the next boot; PCR 11: systemd-stub's section measurements replayed natively - only on a boot through systemd-stub |
+| `s[:PATH]` | Signed by the PCR key | `11s` | PCR 11 only: any image the PCR key signed for `enter-initrd` - only with a systemd initrd |
 
 You can mix sources freely:
 
@@ -103,8 +104,12 @@ kira slot add --pcrs "0e,2e,7e,11u"
 
 The `u` source parses the unified kernel image directly and reproduces what
 systemd-stub measures: for each section, `H(name + NUL)` followed by
-`H(section bytes)`, then the `enter-initrd` boot phase. It needs neither
-`objcopy` nor `systemd-measure`, and nothing is executed as a subprocess.
+`H(section bytes)`, then the boot phases the image's own initrd extends before
+kira runs - `enter-initrd` from a systemd initrd, none from initramfs-tools
+(read from the image's `.initrd`). It needs neither `objcopy` nor
+`systemd-measure`. On a boot that did not go through systemd-stub, `11u` and
+`11s` are refused: nothing measures an image into PCR 11 there. The sources, the
+rules and why the defaults are what they are: [PCR-SELECTION.md](PCR-SELECTION.md).
 
 `slot add` checks that computation against the current boot's firmware event log,
 measurement by measurement. What happens on a mismatch depends on what kind it

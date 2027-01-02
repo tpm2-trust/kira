@@ -457,7 +457,16 @@ func ReadPCRValues(tpmDev transport.TPM, specs []PCRSpec, hashAlgo PCRHashAlgo, 
 				}
 				continue
 			}
-			value, err := PredictPCR11FromUKI(spec.Command, MeasurePointPhases, hashAlgo, debug)
+			phases := MeasurePointPhases
+			if spec.Source == PCRSourceUKI {
+				// 11s is signed for MeasurePointPhases; 11u is what this
+				// image's initrd extends.
+				var err error
+				if phases, err = UKIPhases(spec.Command); err != nil {
+					return nil, err
+				}
+			}
+			value, err := PredictPCR11FromUKI(spec.Command, phases, hashAlgo, debug)
 			if err != nil {
 				return nil, fmt.Errorf("failed to compute PCR %d from unified kernel image: %w", spec.Index, err)
 			}

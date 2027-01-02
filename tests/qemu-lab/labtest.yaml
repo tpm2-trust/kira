@@ -9,19 +9,31 @@
 # Arch in Setup Mode), setup and both slots sealed, a reboot (the runner types
 # the passphrase), the slots at their generation and PCR 4 as predicted; on
 # Arch, the image rebuilt with kira's hook and the code screen at boot showing
-# both slots' codes, with no PCR mismatch.
+# both slots' codes, with no PCR mismatch; on Debian (Setup Mode) the same with
+# a UKI built by ukify around an initramfs-tools initrd: PCR 11 predicted
+# without systemd's enter-initrd, and 11s refused there.
 #
-# What it does not prove: Debian's code screen (kira's Debian boot is GRUB's;
-# these images boot a UKI), the vault, the phone, SSH at boot; that is
-# tools/vmtest.py's. See README.md here.
+# The vault suite: kira-vault on a host with a TPM and Secure Boot enforcing, a
+# client with its own Secure Boot keys (sbctl) on a lab network; the client
+# enrolled with the vault (password in its TPM, salt from the vault), then a boot
+# that unlocks with no passphrase through the vault, and after the device is
+# revoked a boot that gets nothing and falls back to cryptsetup's prompt.
+#
+# What it does not prove: a boot without a UKI (every qemu-lab image boots
+# one; the unit tests cover 11u's refusal there), Debian with GRUB, the vault,
+# the phone, SSH at boot; that is tools/vmtest.py's. See README.md here.
 #
 # Build first (from the committed state):  packaging/build-packages.sh arch deb
+#   and the vault:  (cd ../kira-vault && GOWORK=off CGO_ENABLED=0 go build -o ../kira/build/kira-vault .)
 # Run:                                     qemu-lab test run tests/qemu-lab/labtest.yaml
 apiVersion: labtest/v1
 minRunner: "1.0"
 name: kira-packages
 description: kira's Debian and Arch packages - install, boot, remove; with a TPM - seal, reboot, the code screen
-timeout: 60m
+timeout: 90m
+
+networks:
+  - id: vaultnet
 
 vms:
   - id: deb
@@ -42,6 +54,32 @@ vms:
     tpm: true
     secure_boot: enforcing
     luks: auto
+  - id: deb-uki
+    image: debian-minimal-luks
+    network: nat
+    memory_mb: 2048
+    cpus: 2
+    tpm: true
+    secure_boot: setup-mode
+    luks: auto
+  - id: vault
+    image: arch-minimal-luks
+    network: nat
+    memory_mb: 2048
+    cpus: 2
+    tpm: true
+    secure_boot: enforcing
+    luks: auto
+    lab: { network: vaultnet }
+  - id: client
+    image: arch-minimal-luks
+    network: nat
+    memory_mb: 2048
+    cpus: 2
+    tpm: true
+    secure_boot: setup-mode
+    luks: auto
+    lab: { network: vaultnet }
   - id: arch-tpm
     image: arch-minimal-luks
     network: nat
@@ -54,19 +92,26 @@ vms:
 artifacts:
   - id: deb-package
     from: build/packages/kira_*_amd64.deb
-    to: { vm: [deb, deb-tpm], path: "${run.dir}/kira.deb" }
+    to: { vm: [deb, deb-tpm, deb-uki], path: "${run.dir}/kira.deb" }
   - id: arch-package
     from: build/packages/kira-*-x86_64.pkg.tar.zst
-    to: { vm: [arch, arch-tpm], path: "${run.dir}/kira.pkg.tar.zst" }
+    to: { vm: [arch, arch-tpm, client], path: "${run.dir}/kira.pkg.tar.zst" }
+  - id: vault-binary
+    from: build/kira-vault
+    to: { vm: vault, path: "${run.dir}/kira-vault", mode: "0755" }
   - id: lab
     from: tests/qemu-lab/
-    to: { vm: [deb, arch, deb-tpm, arch-tpm], path: "${run.dir}/lab/" }
+    to: { vm: [deb, arch, deb-tpm, deb-uki, arch-tpm, vault, client], path: "${run.dir}/lab/" }
 
 setup:
   - id: distro-tools
     vm: [arch, arch-tpm]
     # mkinitcpio is only an optdepend; the test builds an initramfs with kira's hook.
     run: pacman -Sy --noconfirm --needed mkinitcpio
+    timeout: 10m
+  - id: client-tools
+    vm: client
+    run: pacman -Sy --noconfirm --needed mkinitcpio sbctl && pacman -U --noconfirm "$LT_RUN_DIR/kira.pkg.tar.zst"
     timeout: 10m
 
 suites:
@@ -141,7 +186,7 @@ suites:
         steps:
           - id: install-deb
             exec:
-              vm: deb-tpm
+              vm: [deb-tpm, deb-uki]
               run: apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q "$LT_RUN_DIR/kira.deb"
               timeout: 15m
           - id: install-arch
@@ -158,6 +203,11 @@ suites:
               vm: deb-tpm
               run: '"$LT_RUN_DIR/lab/checks.sh" sealed'
               env: { SECURE_BOOT: enforcing }
+          - id: sealed-deb-uki
+            tap:
+              vm: deb-uki
+              run: '"$LT_RUN_DIR/lab/checks.sh" sealed'
+              env: { SECURE_BOOT: setup-mode }
           - id: sealed-arch
             tap:
               vm: arch-tpm
@@ -229,7 +279,173 @@ suites:
               run: journalctl -b -u kira.service --no-pager
               expect: { stdout: 'the boot is closed \(PCR 15\)' }
 
+      - id: code-screen-debian
+        description: Debian - a UKI built by ukify around an initramfs-tools initrd, the codes at boot
+        steps:
+          - id: rebuild
+            exec:
+              vm: deb-uki
+              # initramfs-tools with kira's keyscript in crypttab, the root by name on
+              # the command line; the UKI is replaced in place, so systemd-boot's
+              # default entry is unchanged.
+              run: |
+                set -e
+                DEBIAN_FRONTEND=noninteractive apt-get install -y -q systemd-ukify cryptsetup-initramfs
+                dev=$(lsblk -rno NAME,FSTYPE | awk '$2=="crypto_LUKS" {print "/dev/" $1; exit}')
+                uuid=$(blkid -s UUID -o value "$dev")
+                echo "root UUID=$uuid none luks,discard,keyscript=/lib/cryptsetup/scripts/kira" > /etc/crypttab
+                echo "root=/dev/mapper/root rw console=tty0 console=ttyS0,115200n8 loglevel=4" > /etc/kernel/cmdline
+                kver=$(ls /usr/lib/modules | sort -V | tail -n 1)
+                uki=$(ls /boot/EFI/Linux/*.efi)
+                update-initramfs -c -k "$kver"
+                ukify build --linux "/boot/vmlinuz-$kver" --initrd "/boot/initrd.img-$kver" --cmdline @/etc/kernel/cmdline --output "$uki"
+                kira slot approve --unattended 2>&1 | tee "$LT_RUN_DIR/approve.log"
+                grep -q 'Successfully approved' "$LT_RUN_DIR/approve.log"
+              timeout: 15m
+          - id: signed-refused
+            check:
+              vm: deb-uki
+              # The PCR key signs for enter-initrd, which initramfs-tools never extends.
+              run: kira slot add --nvram 3 --pcrs "7e,11s:$(ls /boot/EFI/Linux/*.efi)" </dev/null 2>&1
+              expect: { exit: 1, stdout: 'no signature can ever match' }
+          - id: trigger
+            exec:
+              vm: deb-uki
+              run: setsid sh -c 'sleep 2; systemctl reboot' >/dev/null 2>&1 </dev/null &
+          - id: code-slot-0
+            serial_expect: { vm: deb-uki, regex: '#0: [0-9]{6}(?![0-9])', timeout: 5m, from: trigger }
+          - id: code-slot-1
+            serial_expect: { vm: deb-uki, regex: '#1: [0-9]{6}(?![0-9])', timeout: 60s, from: trigger }
+          - id: no-mismatch
+            serial_expect: { vm: deb-uki, regex: 'PCR Mismatch', absent: true, timeout: 5s, from: trigger }
+          - id: back
+            wait:
+              vm: deb-uki
+              run: systemctl is-system-running --wait
+              until: { stdout: '^(running|degraded)' }
+              timeout: 6m
+
+  - id: vault
+    scenarios:
+      - id: host
+        required: true
+        steps:
+          - id: init
+            exec:
+              vm: vault
+              run: '"$LT_RUN_DIR/lab/vault-host.sh" init ${vm.vault.lab.ip}'
+              timeout: 5m
+
+      - id: client-secure-boot
+        required: true
+        steps:
+          - id: keys-and-image
+            exec:
+              vm: client
+              run: '"$LT_RUN_DIR/lab/vault-client.sh" secureboot'
+              timeout: 10m
+          - id: boot-id
+            exec:
+              vm: client
+              run: cat /proc/sys/kernel/random/boot_id > "$LT_RUN_DIR/boot_id.sb"
+          - id: reboot
+            exec:
+              vm: client
+              run: setsid sh -c 'sleep 2; systemctl reboot' >/dev/null 2>&1 </dev/null &
+          - id: back
+            wait:
+              vm: client
+              run: '[ "$(cat /proc/sys/kernel/random/boot_id)" != "$(cat "$LT_RUN_DIR/boot_id.sb")" ] && systemctl is-system-running --wait'
+              until: { stdout: '^(running|degraded)' }
+              timeout: 6m
+          - id: secure-boot-on
+            check:
+              vm: client
+              run: bootctl status 2>/dev/null
+              expect: { stdout: 'Secure Boot: enabled \(user\)' }
+
+      - id: enrol
+        required: true
+        steps:
+          - id: token
+            exec:
+              vm: vault
+              run: '"$LT_RUN_DIR/lab/vault-host.sh" token'
+              capture:
+                TOKEN: { regex: '^\s+token:\s+(\S+)', secret: true }
+                PIN: { regex: '^\s+pin:\s+(sha256:[0-9a-f]+)' }
+          - id: ca
+            copy:
+              from: { vm: vault, path: "${run.dir}/vault-ca.pem" }
+              to: { vm: client, path: "${run.dir}/vault-ca.pem" }
+          - id: enrol
+            exec:
+              vm: client
+              run: '"$LT_RUN_DIR/lab/vault-client.sh" enrol'
+              env:
+                VAULT_URL: "https://${vm.vault.lab.ip}:8443"
+                VAULT_PIN: "${capture.token.PIN}"
+                VAULT_TOKEN: "${capture.token.TOKEN}"
+                LUKS_PASSPHRASE: "${vm.client.luks.passphrase}"
+              timeout: 10m
+
+      - id: unlock
+        description: the boot unlocks through the vault, no passphrase
+        steps:
+          - id: trigger
+            exec:
+              vm: client
+              run: setsid sh -c 'sleep 2; systemctl reboot' >/dev/null 2>&1 </dev/null &
+          - id: released
+            serial_expect: { vm: client, regex: 'the vault released the remote part', timeout: 5m, from: trigger }
+          - id: back
+            wait:
+              vm: client
+              run: systemctl is-system-running --wait
+              until: { stdout: '^(running|degraded)' }
+              timeout: 6m
+          - id: no-passphrase
+            serial_expect: { vm: client, regex: 'Please enter passphrase', absent: true, timeout: 2s, from: trigger }
+          - id: answered
+            check:
+              vm: client
+              run: journalctl -b -u kira.service --no-pager
+              expect: { stdout: 'unlock: answered for cryptroot' }
+          - id: audit
+            check:
+              vm: vault
+              run: kira-vault audit
+              expect: { stdout: 'release +released .*Secure Boot on' }
+
+      - id: revoked
+        description: a revoked device gets nothing; cryptsetup's prompt follows
+        steps:
+          - id: revoke
+            exec:
+              vm: vault
+              run: '"$LT_RUN_DIR/lab/vault-host.sh" revoke'
+          - id: trigger
+            exec:
+              vm: client
+              run: setsid sh -c 'sleep 2; systemctl reboot' >/dev/null 2>&1 </dev/null &
+          - id: refused
+            serial_expect: { vm: client, regex: 'the device is revoked', timeout: 5m, from: trigger }
+          - id: prompt
+            serial_expect: { vm: client, regex: 'Please enter passphrase', timeout: 4m, from: trigger }
+          - id: back
+            wait:
+              vm: client
+              run: systemctl is-system-running --wait
+              until: { stdout: '^(running|degraded)' }
+              timeout: 6m
+          - id: audit
+            check:
+              vm: vault
+              run: kira-vault audit
+              expect: { stdout: 'release +denied .*the device is revoked' }
+
 teardown:
   collect:
-    - { id: journal, vm: [deb, arch, deb-tpm, arch-tpm], run: "journalctl -b --no-pager -n 300" }
-    - { id: failed-units, vm: [deb, arch, deb-tpm, arch-tpm], run: "systemctl --failed --no-pager" }
+    - { id: journal, vm: [deb, arch, deb-tpm, deb-uki, arch-tpm, vault, client], run: "journalctl -b --no-pager -n 300" }
+    - { id: failed-units, vm: [deb, arch, deb-tpm, deb-uki, arch-tpm, vault, client], run: "systemctl --failed --no-pager" }
+    - { id: vault-audit, vm: vault, run: "kira-vault audit" }
